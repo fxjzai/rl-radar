@@ -610,7 +610,8 @@
         "_aihot": {
           "initialBackfillLimit": 8
         },
-        "acceptLanguage": "en-US,en;q=0.9"
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true
       },
       "tier": "T1",
       "owner_entity_id": null,

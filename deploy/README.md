@@ -99,6 +99,7 @@ dc --profile https up -d --no-build worker   # 仅当处在闲时窗口内
 | `rss-ai2-news` | Ai2 News | Alan Turing Institute 的 `ai-rss-feeds/feeds/allenai-news.xml` |
 
 前四个使用官方 RSS；Ai2 的 RSS 由第三方从 `https://allenai.org/news` 生成，链接仍指向官方文章。
+Ai2 的订阅条目未按时间排序，因此显式按发布时间倒序，确保首次回填包含最新文章。
 新源每 120 分钟采集，首次最多回填 8 条，只公开摘要和原文链接，两个全文许可均关闭。
 Google AI 与现有 Google 来源可能重合，沿用原文地址去重与事件归组。
 恢复通知的标题和聊天预览改为当前结果，旧故障仅放正文“此前异常”。
