@@ -11,14 +11,12 @@ import { DayHeader, TimelineSlot } from "./Timeline";
 import { FeedItem } from "./FeedItem";
 import { useT } from "../../lib/i18n";
 
-export function DayList({ items, todayCount = null, headerAside, tagTopics, currentTopicSlug, inPicks = false }: {
+export function DayList({ items, todayCount = null, headerAside, tagTopics, currentTopicSlug }: {
   items: FeedItemSummary[];
   todayCount?: number | null;
   headerAside?: React.ReactNode;
   tagTopics?: Record<string, string>;
   currentTopicSlug?: string;
-  /** Every item is a pick (a topic's list): cards leave out the 精选 badge. */
-  inPicks?: boolean;
 }) {
   const readSet = useReadSet();
   const today = beijingDate(Date.now());
@@ -31,7 +29,7 @@ export function DayList({ items, todayCount = null, headerAside, tagTopics, curr
           <ol className="lg:pt-1">
             {list.map((it) => (
               <TimelineSlot key={it.id} at={it.timelineAt}>
-                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags tagTopics={tagTopics} currentTopicSlug={currentTopicSlug} at={it.timelineAt} inPicks={inPicks} />
+                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags tagTopics={tagTopics} currentTopicSlug={currentTopicSlug} at={it.timelineAt} />
               </TimelineSlot>
             ))}
           </ol>
@@ -53,7 +51,7 @@ export function Pagination({ page, pageCount, href }: { page: number; pageCount:
   return (
     <nav aria-label={t("分页", "Pages")} className="mt-6 flex flex-wrap items-center justify-center gap-3 lg:gap-1">
       {page > 1 && (
-        <IntentLink to={href(page - 1)} className={`${btn} h-11 border border-line-strong bg-surface px-5 text-ui-body-sm text-ink-2 active:bg-bg-sunk lg:h-9 lg:px-3 lg:text-ui-label lg:text-ink-3 lg:hover:border-ink-4 lg:hover:text-ink`}>
+        <IntentLink to={href(page - 1)} className={`${btn} h-11 border border-line-strong bg-surface px-5 text-ui-body-sm text-ink-2 active:bg-bg-sunk lg:h-9 touch:h-11 lg:px-3 lg:text-ui-label lg:text-ink-3 lg:hover:border-ink-4 lg:hover:text-ink`}>
           {t("上一页", "Previous")}
         </IntentLink>
       )}
@@ -73,7 +71,7 @@ export function Pagination({ page, pageCount, href }: { page: number; pageCount:
         </span>
       ))}
       {page < pageCount && (
-        <IntentLink to={href(page + 1)} className={`${btn} h-11 gap-0.5 border border-line-strong bg-surface px-5 text-ui-body-sm text-ink-2 active:bg-bg-sunk lg:h-9 lg:px-3 lg:text-ui-label lg:text-ink-3 lg:hover:border-ink-4 lg:hover:text-ink`}>
+        <IntentLink to={href(page + 1)} className={`${btn} h-11 gap-0.5 border border-line-strong bg-surface px-5 text-ui-body-sm text-ink-2 active:bg-bg-sunk lg:h-9 touch:h-11 lg:px-3 lg:text-ui-label lg:text-ink-3 lg:hover:border-ink-4 lg:hover:text-ink`}>
           {t("下一页", "Next")} <IconChevronRight size={14} />
         </IntentLink>
       )}

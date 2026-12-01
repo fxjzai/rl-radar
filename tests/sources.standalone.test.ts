@@ -13,7 +13,12 @@ import { after, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitize";
+import { isValidPublisherPrefix } from "@aihot/backend/content/provenance";
+import { ANALYSIS_PURPOSES } from "@aihot/backend/editorial/models";
+import { stripJinaPrefix } from "@aihot/backend/providers/jina";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
+import { sourceFetchesBody } from "@aihot/backend/sources/uses";
+import { xIdAt, xIdTimestampMs } from "@aihot/backend/sources/x";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
 import { fetchRss } from "@aihot/backend/sources/rss";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
@@ -30,6 +35,68 @@ const pages: Record<string, () => string> = {
     `<content type="html"><![CDATA[<p>${"AMD announced today that it is acquiring World Labs in an all-stock deal. ".repeat(8)}</p><p>Read the full story at Example News.</p>]]></content></entry>` +
     `<entry><title>A whole post</title><link rel="alternate" href="https://example.org/whole"/><published>2026-09-28T10:00:00Z</published>` +
     `<content type="html"><![CDATA[<p>${"The feed carries this post whole, paragraph after paragraph. ".repeat(30)}</p>]]></content></entry></feed>`,
+  // A site whose feed appends its own closing notice, "The post <title> appeared first on <site>.", to every post.
+  "/trailer.xml": () => {
+    const notice = `<p>The post <a href="https://example.org/trailer/1">How a model reads a clock</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p>`;
+    return `<?xml version="1.0"?><rss version="2.0"><channel><title>Blog</title>` +
+      `<item><title>How a model reads a clock</title><link>https://example.org/trailer/1</link><pubDate>Wed, 25 Nov 2026 09:00:00 GMT</pubDate>` +
+      `<description><![CDATA[<p>${"The benchmark ran on eight cards. ".repeat(4)}</p>${notice}]]></description>` +
+      `<content:encoded><![CDATA[<p>${"The benchmark ran on eight cards, and every run is repeatable. ".repeat(20)}</p>${notice}]]></content:encoded></item>` +
+      `<item><title>A note on clocks</title><link>https://example.org/trailer/2</link><pubDate>Wed, 25 Nov 2026 08:00:00 GMT</pubDate>` +
+      `<description><![CDATA[<p>A note on clocks, and nothing else.</p><p>The post <a href="https://example.org/trailer/2">A note on clocks</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p>]]></description></item>` +
+      `<item><title>A story that mentions the notice</title><link>https://example.org/trailer/3</link><pubDate>Wed, 25 Nov 2026 07:00:00 GMT</pubDate>` +
+      `<content:encoded><![CDATA[<p>${"The relay reached the desk before the release did. ".repeat(30)}</p>` +
+      `<p>Its author said the model appeared first on a competitor's blog, which the archive confirms.</p>` +
+      `<p>It appeared first on a rival site, and the paper says so.</p>]]></content:encoded></item>` +
+      // The notice alone in the body, with no summary beside it: nothing is left to excerpt.
+      `<item><title>Only the notice</title><link>https://example.org/trailer/4</link><pubDate>Wed, 25 Nov 2026 06:00:00 GMT</pubDate>` +
+      `<content:encoded><![CDATA[<p>The post <a href="https://example.org/trailer/4">Only the notice</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p>]]></content:encoded></item>` +
+      // The same sentence up front: only the closing one goes, the story keeps its words.
+      `<item><title>The notice opens</title><link>https://example.org/trailer/5</link><pubDate>Wed, 25 Nov 2026 05:00:00 GMT</pubDate>` +
+      `<content:encoded><![CDATA[<p>The post The notice opens appeared first on Example Blog.</p>` +
+      `<p>${"The archive keeps every release, and the page explains how. ".repeat(30)}</p>]]></content:encoded></item>` +
+      // The story's own "the post" ahead of the notice: only the notice goes.
+      `<item><title>Numbers</title><link>https://example.org/trailer/6</link><pubDate>Wed, 25 Nov 2026 04:00:00 GMT</pubDate>` +
+      `<description><![CDATA[<p>The team said so in the post, and the numbers back it.</p><p>The post <a href="https://example.org/trailer/6">Numbers</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p>]]></description></item>` +
+      // The story's last words share the notice's paragraph: they stay in the body and the html.
+      `<item><title>Results</title><link>https://example.org/trailer/7</link><pubDate>Wed, 25 Nov 2026 03:00:00 GMT</pubDate>` +
+      `<content:encoded><![CDATA[<p>${"The run repeated the setup on every card. ".repeat(40)}</p>` +
+      `<p>Accuracy fell to 71%. The post <a href="https://example.org/trailer/7">Results</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p>]]></content:encoded></item>` +
+      // A sentence after the notice: the notice is not the end, so nothing goes.
+      `<item><title>Verified</title><link>https://example.org/trailer/8</link><pubDate>Wed, 25 Nov 2026 02:00:00 GMT</pubDate>` +
+      `<description>The post Verified appeared first on Example Blog. We independently verified the result.</description></item>` +
+      // The author's own sentences that only look like a notice: another sentence ahead of "appeared first on", or
+      // more words after the site name.
+      `<item><title>A correction</title><link>https://example.org/trailer/9</link><pubDate>Wed, 25 Nov 2026 01:00:00 GMT</pubDate>` +
+      `<description>The article explains the result. A correction appeared first on Friday.</description></item>` +
+      `<item><title>Checked</title><link>https://example.org/trailer/10</link><pubDate>Wed, 25 Nov 2026 00:30:00 GMT</pubDate>` +
+      `<description>The post Checked appeared first on Yahoo! We verified the numbers.</description></item>` +
+      // The story ends on a sentence of the notice's shape, and the platform's notice follows: only the notice goes.
+      `<item><title>Twice</title><link>https://example.org/trailer/11</link><pubDate>Wed, 25 Nov 2026 00:20:00 GMT</pubDate>` +
+      `<content:encoded><![CDATA[<p>${"The archive lists every edition it keeps. ".repeat(40)}</p><p>The article Twice appeared first on our website.</p>` +
+      `<p>The post <a href="https://example.org/trailer/11">Twice</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p>]]></content:encoded></item>` +
+      // A headline that itself opens with "The article": the whole notice goes, not half of it.
+      `<item><title>The article that changed AI</title><link>https://example.org/trailer/12</link><pubDate>Wed, 25 Nov 2026 00:10:00 GMT</pubDate>` +
+      `<description>A short look back. The post The article that changed AI appeared first on Example Blog.</description></item>` +
+      // The notice quoted by the author, with more said after the quote: nothing goes.
+      `<item><title>Quoted</title><link>https://example.org/trailer/13</link><pubDate>Wed, 25 Nov 2026 00:05:00 GMT</pubDate>` +
+      `<description>“The post Quoted appeared first on Example Blog.” We verified the numbers.</description></item>` +
+      `<item><title>Confirmed</title><link>https://example.org/trailer/15</link><pubDate>Wed, 25 Nov 2026 00:04:00 GMT</pubDate>` +
+      `<description>“The post Confirmed appeared first on Example Blog,” the editor confirmed.</description></item>` +
+      `<item><title>Single</title><link>https://example.org/trailer/17</link><pubDate>Wed, 25 Nov 2026 00:03:00 GMT</pubDate>` +
+      `<description>‘The post Single appeared first on Example Blog,’ the editor confirmed.</description></item>` +
+      `<item><title>Attributed</title><link>https://example.org/trailer/18</link><pubDate>Wed, 25 Nov 2026 00:02:00 GMT</pubDate>` +
+      `<description>The post Attributed appeared first on Example Blog, according to the editor.</description></item>` +
+      // The story's picture shares the notice's paragraph: the paragraph stays, the text drops the notice.
+      `<item><title>Pictured</title><link>https://example.org/trailer/14</link><pubDate>Wed, 25 Nov 2026 00:01:00 GMT</pubDate>` +
+      `<content:encoded><![CDATA[<p>${"The chart sums up every run of the week. ".repeat(40)}</p>` +
+      `<p><img src="https://example.org/chart.png"> The post <a href="https://example.org/trailer/14">Pictured</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p>]]></content:encoded></item>` +
+      // The author's note after the notice's paragraph, outside any block (the body's sanitizer makes it a paragraph of
+      // its own): the notice is not at the end, so it stays.
+      `<item><title>Noted</title><link>https://example.org/trailer/16</link><pubDate>Wed, 25 Nov 2026 00:00:30 GMT</pubDate>` +
+      `<content:encoded><![CDATA[<p>${"The note follows the last run of the week. ".repeat(40)}</p>` +
+      `<p>The post <a href="https://example.org/trailer/16">Noted</a> appeared first on <a href="https://example.org/">Example Blog</a>.</p> Editor's note: figures updated Monday.]]></content:encoded></item></channel></rss>`;
+  },
   // A podcast whose feed summary is the whole episode note, in RSS and in Atom.
   "/notes.xml": () =>
     `<?xml version="1.0"?><rss version="2.0"><channel><title>Show</title><item><title>Episode 42</title><link>https://example.org/episodes/42</link>` +
@@ -215,6 +282,51 @@ test("feed text that only teases the article is a summary: the page is fetched b
   assert.equal(used.candidates[0]!.bodyText, null);
 });
 
+test("a feed's closing notice is not the article: the excerpt and the body end where the post does", async () => {
+  const read = async (summaryIsBody?: boolean) =>
+    (await fetchRss({ id: "test-feed", config: { feedUrl: `${site}/trailer.xml`, ...(summaryIsBody ? { summaryIsBody } : {}) }, participation_mode: "editorial", cursor: null } as never, { force: true })).candidates;
+  const [whole, note, decoy, onlyNotice, noticeFirst, ownWords, sharedBlock, after, correction, checked, twice, ownLead, quoted, confirmed, single, attributed, pictured, noted] = await read();
+  assert.ok(whole!.bodyText!.length > 1200, "the article itself is still the body");
+  assert.ok(/repeatable/.test(whole!.bodyText!), whole!.bodyText!);
+  assert.ok(!/appeared first on/.test(whole!.bodyText!), `the body ends with the article: ${whole!.bodyText!.slice(-120)}`);
+  assert.equal(whole!.excerpt, "The benchmark ran on eight cards. ".repeat(4).trim(), "the excerpt is the summary, without the notice");
+  assert.ok(/every run is repeatable/.test(whole!.bodyHtml!) && !/appeared first on/.test(whole!.bodyHtml!), "the html keeps the story, not the notice's paragraph");
+  assert.equal(note!.excerpt, "A note on clocks, and nothing else.");
+  // The notice is a teaser mark: stripping it must not turn a teaser into a body a site declared whole.
+  const declared = (await read(true))[1]!;
+  assert.equal(declared.bodyStatus, "pending", "the notice still marks a teaser, so the page is fetched");
+  assert.equal(declared.bodyText, null);
+  // A story that mentions the phrase in passing keeps its paragraphs.
+  assert.ok(/competitor's blog/.test(decoy!.bodyText!), decoy!.bodyText!);
+  assert.ok(/appeared first on a rival site/.test(decoy!.bodyText!), "only the closing notice, the one its own lead marks, goes");
+  // Nothing but the notice is nothing to excerpt: the entry falls back to its page like any bare feed item.
+  assert.deepEqual([onlyNotice!.bodyStatus, onlyNotice!.bodyText, onlyNotice!.excerpt], ["pending", null, null], "a feed of nothing but the notice leaves no excerpt");
+  // The same sentence ahead of the story is the story's own words and stays.
+  assert.ok(/^The post The notice opens appeared first on Example Blog\./.test(noticeFirst!.bodyText!), noticeFirst!.bodyText!.slice(0, 80));
+  assert.ok(/The archive keeps every release/.test(noticeFirst!.bodyText!), noticeFirst!.bodyText!);
+  // The story saying "the post" before the notice keeps that sentence.
+  assert.equal(ownWords!.excerpt, "The team said so in the post, and the numbers back it.");
+  // The notice sharing the story's last paragraph: the paragraph's own sentence stays.
+  assert.ok(/Accuracy fell to 71%\.$/.test(sharedBlock!.bodyText!), sharedBlock!.bodyText!.slice(-80));
+  assert.ok(/Accuracy fell to 71%/.test(sharedBlock!.bodyHtml!), "the shared paragraph is kept in the html");
+  // A full stop that ends a sentence ends the site name: what follows is not the notice's.
+  assert.equal(after!.excerpt, "The post Verified appeared first on Example Blog. We independently verified the result.");
+  // Only the entry's own headline makes the notice, and the site name does not run into another sentence.
+  assert.equal(correction!.excerpt, "The article explains the result. A correction appeared first on Friday.");
+  assert.equal(checked!.excerpt, "The post Checked appeared first on Yahoo! We verified the numbers.");
+  // The body is cleaned once: the story's last sentence stays in the text as in the html.
+  assert.ok(/The article Twice appeared first on our website\.$/.test(twice!.bodyText!), twice!.bodyText!.slice(-80));
+  assert.ok(/our website/.test(twice!.bodyHtml!) && !/Example Blog/.test(twice!.bodyHtml!), twice!.bodyHtml!.slice(-160));
+  assert.equal(ownLead!.excerpt, "A short look back.");
+  assert.equal(quoted!.excerpt, "“The post Quoted appeared first on Example Blog.” We verified the numbers.");
+  assert.equal(confirmed!.excerpt, "“The post Confirmed appeared first on Example Blog,” the editor confirmed.");
+  assert.equal(single!.excerpt, "‘The post Single appeared first on Example Blog,’ the editor confirmed.");
+  assert.equal(attributed!.excerpt, "The post Attributed appeared first on Example Blog, according to the editor.");
+  assert.ok(/chart\.png/.test(pictured!.bodyHtml!), "the picture beside the notice is kept");
+  assert.ok(!/appeared first on/.test(pictured!.bodyText!), pictured!.bodyText!.slice(-80));
+  assert.ok(/Noted appeared first on Example Blog ?\. Editor's note: figures updated Monday\.$/.test(noted!.bodyText!), noted!.bodyText!.slice(-120));
+});
+
 test("a source that declares its feed summary the body keeps a short one, in RSS and Atom; a teaser is still a summary", async () => {
   const note = "How leaders build confidence with their team.";
   const read = async (path: string, summaryIsBody?: boolean) =>
@@ -340,6 +452,16 @@ test("a page of several megabytes is read directly, keeping its tables", async (
   assert.match(body?.html ?? "", /<table>.*LiveClaw.*45\.60.*<\/table>/s);
 });
 
+test("without a Jina key a page that cannot be read is no body, not a thrown error", async () => {
+  const key = process.env.JINA_API_KEY;
+  delete process.env.JINA_API_KEY;
+  try {
+    assert.equal(await extractFromUrl(`${site}/unreadable`, "article:fixture"), null);
+  } finally {
+    if (key !== undefined) process.env.JINA_API_KEY = key;
+  }
+});
+
 test("a source's language is an Accept-Language value, refused by kinds that read no pages", () => {
   for (const kind of ["rss", "web_list", "json_list"] as const) {
     assert.deepEqual(unsupportedConfig(kind, { acceptLanguage: "en-US,en;q=0.9" }), [], kind);
@@ -359,6 +481,8 @@ test("the site's added sources read article titles, links and dates without coll
     ["web-cursor-changelog", '<main><a href="/changelog/page/2">Next page</a><div class="grid-cursor"><div><p><a href="/changelog/a"><time datetime="2026-11-02T00:00:00Z">Nov 2, 2026</time></a></p></div><div><header><h1><a href="/changelog/a">Changelog title</a></h1></header></div></div></main>', "Changelog title"],
     ["web-deepseek-updates", '<article><h2 id="date">Date: 2026-11-02</h2><h3 id="release">Model release</h3><p>A new model is available.</p></article>', "Model release"],
     ["rss-qbitai", '<rss version="2.0"><channel><title>量子位</title><item><title>中文报道</title><link>https://www.qbitai.com/2026/11/a.html</link><pubDate>Mon, 02 Nov 2026 08:00:00 +0000</pubDate><description>中文摘要</description></item></channel></rss>', "中文报道"],
+    ...["rss-ollama", "rss-github-copilot", "rss-google-ai", "rss-apple-ml-research", "rss-ai2-news"].map(id => [id,
+      '<rss version="2.0"><channel><title>Official news</title><item><title>Model release</title><link>https://publisher.example/blog/release</link><pubDate>Mon, 02 Nov 2026 08:00:00 +0000</pubDate><description>Release summary</description></item></channel></rss>', "Model release"]),
   ];
   for (const [id, html, title] of fixtures) {
     const draft = sources.find((s: { id: string }) => s.id === id);
@@ -422,4 +546,27 @@ test("generic detail metadata does not promote modified or unlabelled time eleme
   }
   const published = await fetchDetail(site + "/date-published", detailSource, { date: true, title: false, summary: false });
   assert.equal(published.publishedAt?.toISOString(), "2020-02-15T00:00:00.000Z");
+});
+
+test("single-source backend helpers agree on body fetching, Jina prefixes, X snowflakes, publisher prefixes and analysis steps", () => {
+  assert.equal(sourceFetchesBody("web_list", {}), true);
+  assert.equal(sourceFetchesBody("rss", { fetchPublicContent: true }), true);
+  assert.equal(sourceFetchesBody("rss", { detail: { maxFetches: 1 } }), true);
+  assert.equal(sourceFetchesBody("rss", {}), false);
+
+  assert.equal(stripJinaPrefix("https://r.jina.ai/https://example.com/a"), "https://example.com/a");
+  assert.equal(stripJinaPrefix("http://r.jina.ai/https://example.com/a"), "https://example.com/a");
+  assert.equal(stripJinaPrefix("https://example.com/a"), "https://example.com/a");
+
+  const ms = Date.parse("2026-10-01T00:00:00Z");
+  assert.equal(xIdTimestampMs(String(xIdAt(ms))), ms);
+
+  assert.equal(isValidPublisherPrefix("https://openai.com/news"), true);
+  assert.equal(isValidPublisherPrefix("https://openai.com/news?a=1"), false);
+  assert.equal(isValidPublisherPrefix("https://user:pass@openai.com/news"), false);
+
+  assert.deepEqual(
+    [...ANALYSIS_PURPOSES].sort(),
+    ["mend_wording", "prefilter_article", "score_article", "structure_article", "summarize_article", "understand_article"],
+  );
 });

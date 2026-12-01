@@ -81,6 +81,34 @@ systemctl start rlradar-worker-window.timer
 dc --profile https up -d --no-build worker   # 仅当处在闲时窗口内
 ```
 
+### 2026-12-01 上游同步与第二批补源
+
+引擎从 AIHOT `225b601` 同步至 `be06cec`（41 个提交），没有新增数据库迁移或依赖。
+包含 RSS 尾部站点声明清理、日文发布时间解析、无 Jina 凭证时正文不可读的处理，
+以及付费服务故障消失后连续稳定 3 小时才发送恢复通知的规则。
+保留本站品牌、飞书 JSON 2.0 卡片、官网入口、摘要许可、评分标准和夜间 worker 窗口。
+
+新增 5 个来源，setup 幂等补齐到 29 个信源，不覆盖后台已有同 ID 配置：
+
+| ID | 来源 | RSS |
+| --- | --- | --- |
+| `rss-ollama` | Ollama | `https://ollama.com/blog/rss.xml` |
+| `rss-github-copilot` | GitHub Copilot Changelog | `https://github.blog/changelog/label/copilot/feed/` |
+| `rss-google-ai` | Google AI Blog | `https://blog.google/technology/ai/rss/` |
+| `rss-apple-ml-research` | Apple Machine Learning Research | `https://machinelearning.apple.com/rss.xml` |
+| `rss-ai2-news` | Ai2 News | Alan Turing Institute 的 `ai-rss-feeds/feeds/allenai-news.xml` |
+
+前四个使用官方 RSS；Ai2 的 RSS 由第三方从 `https://allenai.org/news` 生成，链接仍指向官方文章。
+新源每 120 分钟采集，首次最多回填 8 条，只公开摘要和原文链接，两个全文许可均关闭。
+Google AI 与现有 Google 来源可能重合，沿用原文地址去重与事件归组。
+恢复通知的标题和聊天预览改为当前结果，旧故障仅放正文“此前异常”。
+
+本地验证冻结了 27 份可读取的真实订阅/网页响应，共 3046 条候选（其中新源 113 条，全部带日期）。
+升级前后 31 条内容有变化：GitHub 两个源的 20 条去掉 WordPress 页尾声明，
+The Decoder 的 10 条摘要去掉同类声明，BAIR 的 1 条摘要清除开头残留的 HTML 注释符。
+条数、标题、原文地址和发布时间均不变；Microsoft Research 与 TechCrunch 当时被访问限制，
+未纳入成功解析对比。验证没有调用付费采集服务或模型。
+
 ### 2026-11-26 上游同步
 
 引擎从 `cd424b0` 同步至 AIHOT `225b601`（187 个提交），新增 36 个迁移文件
@@ -250,6 +278,8 @@ DB_BACKUP_STORE_DOMAIN=<bucket>.s3.oss-<region>.aliyuncs.com
 - 异常通知使用 `FEISHU_INTERNAL_ENABLED=true` 和 `FEISHU_ALERT_WEBHOOK_URL`，
   消息统一使用飞书原生卡片（JSON 2.0）：标题以站名“反向加载”开头满足机器人关键词校验，
   红色表示需立即处理、橙色表示今日跟进、绿色表示已恢复，日报和周报使用蓝色。
+  恢复卡片的标题和聊天预览显示当前结果（例如“后台处理服务已恢复运行”“网站收录已恢复正常”），
+  其他告警解除时显示“告警已解除”；旧故障描述只在正文的“此前异常”里出现，时长明确为“本次异常持续”。
   正文分区突出影响范围、恢复方式和处理建议，底部显示北京时间和管理后台按钮；
   聊天列表预览包含状态与标题。过长的周报保留前部内容并提示到后台查看，避免超过机器人 20 KB 限制。
   自定义 Webhook 和应用内部群使用同一份卡片，不需要新增权限或数据库迁移。

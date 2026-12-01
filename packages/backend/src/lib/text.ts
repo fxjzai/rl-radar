@@ -31,12 +31,16 @@ export function truncate(s: string, max: number, ellipsis = "…"): string {
  * title such as `title="Platforms > Xbox"` must not end the tag there and leak the
  * rest of it into the text.
  * This follows the small part of the HTML tokenizer needed here: an equals sign
- * starts a quoted value only after an attribute name. Comments, doctypes and
- * `< a>` keep the old first-`>` behavior because they are not element tags here.
+ * starts a quoted value only after an attribute name. A comment ends at its own
+ * close (`-->` or `--!>`), so a tag inside it does not cut it short; an unfinished
+ * comment, a doctype and `< a>` keep the old first-`>` behavior because they are
+ * not element tags here.
  */
 export function stripTagMarkup(html: string, replacement = " "): string {
   let out = "";
   let at = 0;
+  // Once a comment finds no close, no later one can: the rest of the page is part of what was searched.
+  let closeAhead = true;
   while (at < html.length) {
     const start = html.indexOf("<", at);
     if (start < 0) return out + html.slice(at);
@@ -45,6 +49,20 @@ export function stripTagMarkup(html: string, replacement = " "): string {
     const firstEnd = html.indexOf(">", start + 1);
     if (firstEnd < 0) return out + html.slice(start);
     let end = firstEnd;
+    // A comment ends at its own close: a tag it carries has a `>` before the `--`, and stopping there leaves the tail as text.
+    if (closeAhead && html.startsWith("<!--", start)) {
+      // `<!-->` and `<!--->` are empty comments that close at once, so `-->` counts from inside the opener and
+      // `--!>` only after it. One scan stops at the first close: a page of many comments stays linear.
+      const closer = /--!?>/g;
+      closer.lastIndex = start + 2;
+      let close = closer.exec(html);
+      while (close && close[0] === "--!>" && close.index < start + 4) {
+        closer.lastIndex = close.index + 1;
+        close = closer.exec(html);
+      }
+      if (close) end = close.index + close[0].length - 1;
+      else closeAhead = false;
+    }
     // Only element attributes need quote handling; other markup keeps its existing behavior.
     if (/^<\/?[a-z]/i.test(html.slice(start, start + 3))) {
       let quote = "";

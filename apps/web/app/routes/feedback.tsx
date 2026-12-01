@@ -7,13 +7,14 @@ import { Collapse } from "../components/ui/Presence";
 import { scrollBehavior, useSwapped } from "../lib/motion";
 import { edgeTtl } from "../lib/api.server";
 import { pageMeta } from "../lib/seo";
-import { KEYS, lastPage, readJson, writeRaw } from "../lib/local-state";
+import { KEYS, lastPage } from "../lib/local-state";
+import { readJson, writeRaw } from "../lib/browser-storage";
 import { IconCheck, IconClose, IconImage } from "../components/icons";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { AsideCard, ReadingLayout } from "../components/ui/Page";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
-import { isHydrated } from "../lib/hydration";
+import { useHydrated } from "../lib/hydration";
 import type { WebModule } from "../modules";
 import { webModules } from "../site-modules";
 import { Link, useNavigate } from "../lib/link";
@@ -149,10 +150,9 @@ export default function FeedbackPage() {
   // pages have no English edition), so English pages keep the site's own words.
   const { state: navigation, pathname, search, key: visit } = useLocation();
   const navigate = useNavigate();
-  const [hydrated, setHydrated] = useState(isHydrated);
-  useEffect(() => setHydrated(true), []);
+  const hydrated = useHydrated();
   const guide = hydrated && locale === "zh" ? guideFor(navigation) : null;
-  const [draft, setDraft] = useState<Draft>({ content: "", email: "", pageUrl: params.get("from") ?? "" });
+  const [draft, setDraft] = useState<Draft>({ content: "", email: "", pageUrl: "" });
   const [shot, setShot] = useState<{ file: File; url: string } | null>(null);
   const [state, setState] = useState<{ kind: "idle" | "sending" | "done" | "error"; message?: string; id?: number }>({ kind: "idle" });
   const [dragging, setDragging] = useState(false);
@@ -165,8 +165,9 @@ export default function FeedbackPage() {
     prefilled.current = signedInEmail();
     // The page the reader was on before coming here (tracked across in-site navigation, "更多" skipped);
     // a document the browser opened fresh falls back to its referrer.
-    const before = params.get("from") ? null : (lastPage() ?? (document.referrer.startsWith(location.origin) ? document.referrer : null));
-    const from = before ? new URL(before, location.origin).href : null;
+    const explicit = params.get("from");
+    const before = explicit ? null : (lastPage() ?? (document.referrer.startsWith(location.origin) ? document.referrer : null));
+    const from = explicit || (before ? new URL(before, location.origin).href : null);
     // What was just typed comes before an older draft; the email kept with that draft stays. It is taken once:
     // from here it is this page's draft, and a reload brings back what the reader has written since.
     const carried = carriedText(navigation);

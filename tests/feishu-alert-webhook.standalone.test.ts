@@ -2,7 +2,8 @@ import "./standalone.ts";
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { SITE } from "@aihot/site";
-import { formatAlert, formatRecovery, sendAlert } from "@aihot/backend/notify/feishu";
+import { formatAlert, formatRecovery } from "@aihot/backend/lib/alerts";
+import { sendAlert } from "@aihot/backend/notify/feishu";
 
 const originalFetch = globalThis.fetch;
 const keys = ["FEISHU_INTERNAL_ENABLED", "FEISHU_ALERT_WEBHOOK_URL", "FEISHU_ALERT_CHAT_ID", "FEISHU_INTERNAL_CHAT_ID", "FEISHU_APP_ID", "FEISHU_APP_SECRET"];
@@ -68,6 +69,25 @@ test("an alert renders impact, recovery and action as labeled sections, includin
   await sendAlert(recovery.title, recovery.lines);
   assert.match(requests[1].body.card.body.elements[0].content!, /持续 1 小时（11月3日 08:00 起）/);
 });
+
+for (const [key, previous, heading] of [
+  ["worker", "后台处理服务停了，网站不会出现新内容", "后台处理服务已恢复运行"],
+  ["content.collect", "网站停止收录新文章", "网站收录已恢复正常"],
+  ["provider.refused.example", "某服务拒绝调用，需要核对账号或额度", "告警已解除"],
+] as const) {
+  test(`recovery of ${key} puts the old problem in history, not the heading or preview`, async () => {
+    const since = new Date("2026-11-30T08:30:00+08:00");
+    const recovery = formatRecovery(previous, since, since.getTime() + 16 * 3600_000, key);
+    await sendAlert(recovery.title, recovery.lines);
+    const card = requests[0].body.card;
+    assert.ok(card.header.title.content.endsWith(heading));
+    assert.ok(!card.header.title.content.includes(previous));
+    assert.ok(card.config.summary.content.endsWith(heading));
+    assert.ok(!card.config.summary.content.includes(previous));
+    assert.equal(card.header.template, "green");
+    assert.equal(card.body.elements[0].content, `此前异常：${previous}\n\n本次异常持续 16 小时（11月30日 08:30 起）`);
+  });
+}
 
 test("source and error text cannot inject card mentions or Markdown", async () => {
   await sendAlert("测试", ["影响：<at id=all></at> **假重点** [链接](https://example.com) &"]);
