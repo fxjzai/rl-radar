@@ -17,8 +17,8 @@
 // Delivery goes through sendAlert (alert webhook or ops chat, internal-chat fallback; off unless FEISHU_INTERNAL_ENABLED).
 import { collectionEnabled, modelCallsEnabled } from "../config.ts";
 import { randomUUID } from "node:crypto";
-import { addDays, beijingAt, beijingDate, beijingDay, beijingStamp, isValidDate } from "@aihot/contracts/time";
-import { ALERTS, EDITION_TIMES } from "@aihot/site";
+import { beijingDate, beijingDay, beijingStamp } from "@aihot/contracts/time";
+import { ALERTS } from "@aihot/site";
 import { audit } from "../audit.ts";
 import { sql } from "../db.ts";
 import { agentConfigured, agentTransportFindings, flushAgentEvents, handoffs, wakeAgent, wakeDigest } from "../notify/agent.ts";
@@ -66,7 +66,6 @@ const INCIDENT_CHECKS: Check[] = [
   sourcesFailing,
   selectedGrouping,
   contentProcessing,
-  dailyReportFindings,
   // Money, and things only the owner can do
   providerFindings,
   refusedDeliveries,
@@ -491,15 +490,10 @@ async function saveAlertEntry(key: string, entry: AlertEntry) {
             ON CONFLICT (key) DO UPDATE SET value = coalesce(settings.value, '{}'::jsonb) || EXCLUDED.value, updated_at = now()`;
 }
 
-const DAILY_PREFIX = "report.daily:";
-const dailyDate = (key: string) => key.startsWith(DAILY_PREFIX) && isValidDate(key.slice(DAILY_PREFIX.length))
-  ? key.slice(DAILY_PREFIX.length) : undefined;
-/** Missing dailies are looked for, and announced ones followed, over the last seven Beijing calendar days. */
-const dailyScanFrom = (now: number) => addDays(beijingDate(now), -6);
-
 async function alertState(): Promise<AlertState> {
   const [row] = await sql<{ value: AlertState }[]>`SELECT value FROM settings WHERE key = 'alerts.state'`;
-  return { ...(row?.value ?? {}) };
+  // Missing daily editions are accepted by this site. Retire earlier reminders silently.
+  return Object.fromEntries(Object.entries(row?.value ?? {}).filter(([key]) => key !== "report.daily" && !key.startsWith("report.daily:")));
 }
 
 /** When the owner was last told that a problem keeps coming back, by key, for the last day. */
@@ -537,57 +531,6 @@ export async function holdAlert(key: string, reason: string, until: Date, actor:
     await audit(actor, "alert.hold", `alert:${key}`, held.reason, before, held, { db: tx });
   });
   return held;
-}
-
-async function dailyReportFindings(now: number, open: AlertState): Promise<Finding[]> {
-  if (!collectionEnabled() || !modelsOn()) return [];
-  const today = beijingDate(now);
-  const [activity] = await sql<{ first_report: string | null; first_attempt: Date | null }[]>`
-    SELECT (SELECT min(key) FROM reports WHERE kind = 'daily') AS first_report,
-           (SELECT min(started_at) FROM job_runs WHERE job = 'reports.compose') AS first_attempt`;
-  const starts = [activity?.first_report, activity?.first_attempt && beijingDate(activity.first_attempt)]
-    .filter((date): date is string => !!date && isValidDate(date)).sort();
-  const start = starts[0] ?? today;
-  // New gaps and announced editions alike are followed for the scan window; settleDailies closes older ones.
-  const from = dailyScanFrom(now);
-  const dates = new Set(Object.keys(open).map(dailyDate).filter((date): date is string => !!date && date >= from));
-  for (let date = from; date <= today; date = addDays(date, 1)) {
-    if (date >= start) dates.add(date);
-  }
-  const overdue = [...dates].filter(date => now >= beijingAt(date, EDITION_TIMES.daily).getTime() + 2 * 3600_000).sort();
-  if (!overdue.length) return [];
-  const published = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = 'daily' AND key IN ${sql(overdue)}`).map(r => r.key));
-  return overdue.filter(date => !published.has(date)).map(date => ({
-    key: `${DAILY_PREFIX}${date}`, level: "now",
-    title: `${date} 的日报还没生成`, impact: `读者看不到 ${date} 的日报`,
-    heals: "尚未补齐；需查看运行记录确认是否需要人工补做",
-    action: "把这条发给 AI 排查补跑",
-    detail: `reports daily ${date} 不存在；看 reports.compose 的运行记录`,
-  }));
-}
-
-/**
- * Announced editions this round did not find, because generation is paused or they fell out of the scan
- * window. Only an edition that exists has recovered (checkAlerts says so); one still missing stays open
- * quietly within the window, and past it is closed with one message instead of being reminded about forever.
- */
-async function settleDailies(open: AlertState, found: Set<string>, now: number): Promise<{ missing: Set<string>; sent: string[] }> {
-  const missing = new Set<string>();
-  const sent: string[] = [];
-  const dates = Object.keys(open).filter((key) => !found.has(key)).map(dailyDate).filter((date): date is string => !!date);
-  if (!dates.length) return { missing, sent };
-  const published = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = 'daily' AND key IN ${sql(dates)}`).map((r) => r.key));
-  for (const date of dates.filter((date) => !published.has(date))) {
-    const key = `${DAILY_PREFIX}${date}`;
-    if (date >= dailyScanFrom(now)) {
-      missing.add(key);
-      continue;
-    }
-    await sendAlert(`${date} 的日报没能补出，停止提醒`, [`读者看不到 ${date} 的日报；缺期从 ${beijingStamp(new Date(open[key]!.since))} 起，已超出七天的检查范围`]);
-    sent.push(`${key}:expired`);
-    delete open[key];
-  }
-  return { missing, sent };
 }
 
 /**
@@ -684,10 +627,8 @@ export async function checkAlerts(now = Date.now()) {
     state[f.key] = f.settles ? { ...entry, settles: f.settles } : entry;
   }
   const found = new Set(all.map((f) => f.key));
-  const dailies = await settleDailies(state, found, now);
-  sent.push(...dailies.sent);
   for (const [key, open] of Object.entries(state)) {
-    if (found.has(key) || dailies.missing.has(key) || open.privateNotice) continue;
+    if (found.has(key) || open.privateNotice) continue;
     // An agent-only incident was never told to the owner, so clearing it stays quiet too.
     if (open.agentOnly || !open.sentAt) {
       delete state[key];

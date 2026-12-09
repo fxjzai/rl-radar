@@ -259,6 +259,8 @@ DB_BACKUP_STORE_DOMAIN=<bucket>.s3.oss-<region>.aliyuncs.com
 
 ## 模型、费用与异常通知
 
+日报允许缺期，缺期不发送提醒、恢复或过期通知；升级会静默清掉已有缺期提醒状态。日报排程和自动补刊继续运行，失败详情可在后台运行记录查看。
+
 - 默认模型使用官方 `deepseek-flash`，`LLM_VISION=true`；命名预设也声明支持图片。
   真实图片输入已用合成红蓝色块验证，未把访客图片用于接入测试。
 - 嵌入模型使用 MCKJ `bge-m3`：`EMBEDDING_BASE_URL=https://aiapi.szmckj.cn/v1`、
