@@ -1,0 +1,13 @@
+{
+  "name": "@aihot/xhot",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./module.ts",
+    "./web": "./web.tsx"
+  },
+  "dependencies": {
+    "@aihot/contracts": "*",
+    "@aihot/web": "*"
+  }
+}
