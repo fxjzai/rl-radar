@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createXhotSource, type XhotSourceOptions } from "../load.server.ts";
+import { parseDay, parseIndex } from "../parse.ts";
 
 const DAY = "2026-12-09";
 
@@ -106,6 +107,21 @@ test("a day with a bad date is dropped and only five https posts are kept, in ra
   assert.deepEqual(view.posts.map((item) => item.rank), [1, 2, 3, 4, 5]);
 });
 
+test("invalid calendar dates are rejected while leap days are preserved", () => {
+  for (const date of ["2026-99-99", "2026-00-10", "2026-12-00", "2026-04-31", "2026-02-29", "1900-02-29"]) {
+    const index = parseIndex(indexDoc({ latest: date, days: [issue(date), issue(DAY)] }));
+    assert.equal(index?.latest, null, date);
+    assert.deepEqual(index?.days.map((day) => day.date), [DAY], date);
+    assert.equal(parseDay(dayDoc({ date }), date), null, date);
+  }
+  for (const date of ["2024-02-29", "2000-02-29", DAY]) {
+    const index = parseIndex(indexDoc({ latest: date, days: [issue(date)] }));
+    assert.equal(index?.latest, date);
+    assert.deepEqual(index?.days.map((day) => day.date), [date]);
+    assert.equal(parseDay(dayDoc({ date }), date)?.length, 2);
+  }
+});
+
 test("HTML, non-JSON, a bad schema, and a timeout render no issue", async () => {
   const cases: Array<[string, typeof fetch]> = [
     ["html", routed(() => htmlResponse())],
@@ -150,8 +166,17 @@ test("a successful read is reused until the cache window passes, and a failure i
   const second = await loader.load();
   assert.equal(first.ok && second.ok, true);
   assert.equal(calls, 1);
-  now += 1_001;
-  await loader.load();
+  if (!first.ok || !second.ok) return;
+  assert.equal(first.cacheExpiresAt, 6_000);
+  now += 999;
+  const nearExpiry = await loader.load();
+  assert.ok(nearExpiry.ok);
+  assert.equal(nearExpiry.cacheExpiresAt, first.cacheExpiresAt, "reusing data does not renew its deadline");
+  assert.equal(calls, 1);
+  now += 1;
+  const refreshed = await loader.load();
+  assert.ok(refreshed.ok);
+  assert.equal(refreshed.cacheExpiresAt, 7_000);
   assert.equal(calls, 2);
 
   fail = true;

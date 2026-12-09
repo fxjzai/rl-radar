@@ -13,6 +13,8 @@ export interface XhotIssue extends Issue {
 
 export interface XhotOk {
   ok: true;
+  /** One absolute deadline shared by the process, page and browser caches. */
+  cacheExpiresAt: number;
   updatedAt: string | null;
   latest: string | null;
   days: XhotIssue[];
@@ -83,9 +85,10 @@ async function readJson(url: string, fetchImpl: typeof fetch, timeoutMs: number)
   }
 }
 
-function viewOf(index: IndexDoc, posts: TopPost[]): XhotOk {
+function viewOf(index: IndexDoc, posts: TopPost[], cacheExpiresAt: number): XhotOk {
   return {
     ok: true,
+    cacheExpiresAt,
     updatedAt: index.updatedAt,
     latest: index.latest,
     days: index.days.map((day) => ({ ...day, href: xhotDayPage(day.date) })),
@@ -98,7 +101,7 @@ export function createXhotSource(options: XhotSourceOptions = {}) {
   const now = options.now ?? Date.now;
   const cacheMs = options.cacheMs ?? XHOT_CACHE_MS;
   const timeoutMs = options.timeoutMs ?? XHOT_TIMEOUT_MS;
-  let cached: { at: number; view: XhotOk } | null = null;
+  let cached: XhotOk | null = null;
   let pending: Promise<XhotView> | null = null;
 
   async function fetchView(): Promise<XhotView> {
@@ -112,18 +115,18 @@ export function createXhotSource(options: XhotSourceOptions = {}) {
       options.report?.("index-schema");
       return { ok: false };
     }
-    if (!index.latest) return viewOf(index, []);
+    if (!index.latest) return viewOf(index, [], now() + cacheMs);
     const dayBody = await readJson(xhotDayJson(index.latest), fetchImpl, timeoutMs);
-    if (!dayBody.ok) return viewOf(index, []);
+    if (!dayBody.ok) return viewOf(index, [], now() + cacheMs);
     const posts = parseDay(dayBody.value, index.latest);
-    return viewOf(index, posts ?? []);
+    return viewOf(index, posts ?? [], now() + cacheMs);
   }
 
   return {
     async load(): Promise<XhotView> {
-      if (cached && now() - cached.at < cacheMs) return cached.view;
+      if (cached && now() < cached.cacheExpiresAt) return cached;
       pending ??= fetchView().then((view) => {
-        if (view.ok) cached = { at: now(), view };
+        if (view.ok) cached = view;
         return view;
       }).finally(() => {
         pending = null;

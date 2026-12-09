@@ -23,7 +23,8 @@ const EXTERNAL = { target: "_blank", rel: "noopener noreferrer" } as const;
 export async function loader() {
   try {
     const view = await loadXhot();
-    return cachedPage(view.ok ? XHOT_EDGE_SECONDS : XHOT_FAIL_EDGE_SECONDS, { view });
+    const upstream = view.ok ? new Headers({ "X-Accel-Expires": `@${Math.floor(view.cacheExpiresAt / 1000)}` }) : undefined;
+    return cachedPage(view.ok ? XHOT_EDGE_SECONDS : XHOT_FAIL_EDGE_SECONDS, { view }, upstream);
   } catch {
     return cachedPage(XHOT_FAIL_EDGE_SECONDS, { view: { ok: false } satisfies XhotView });
   }
